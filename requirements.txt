@@ -1,5 +1,5 @@
 Flask
-yt-dlp
+yt-dlp==2026.11.14
 imageio-ffmpeg
 gunicorn
 python-dotenv
