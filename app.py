@@ -11,6 +11,14 @@ from flask import Flask, render_template, request, send_file, jsonify, after_thi
 from urllib.parse import urlparse, parse_qs
 import tempfile
 
+# imageio-ffmpeg bundles an ffmpeg binary that works on serverless
+# platforms (Vercel) where ffmpeg is not on the system PATH.
+try:
+    import imageio_ffmpeg
+    FFMPEG_PATH = imageio_ffmpeg.get_ffmpeg_exe()
+except Exception:
+    FFMPEG_PATH = None
+
 app = Flask(__name__, template_folder='templates')
 
 # Portable across Windows (local dev) and Linux (Vercel functions).
@@ -57,15 +65,13 @@ def ffmpeg_exe():
     exe = shutil.which('ffmpeg')
     if exe:
         return exe
-    try:
-        import imageio_ffmpeg
-        return imageio_ffmpeg.get_ffmpeg_exe()
-    except Exception as exc:
-        raise RuntimeError(
-            'ffmpeg is not available on this system. '
-            'Install ffmpeg locally, or ensure imageio-ffmpeg is installed '
-            'for serverless deployment.'
-        ) from exc
+    if FFMPEG_PATH:
+        return FFMPEG_PATH
+    raise RuntimeError(
+        'ffmpeg is not available on this system. '
+        'Install ffmpeg locally, or ensure imageio-ffmpeg is installed '
+        'for serverless deployment.'
+    )
 
 
 def _check_ffmpeg_available():
@@ -310,6 +316,9 @@ def _base_ydl_opts(workdir, fmt, job_id=None):
         'outtmpl': os.path.join(workdir, '%(title)s.%(ext)s'),
         'quiet': True,
         'no_warnings': True,
+        # Tell yt-dlp where ffmpeg lives (imageio-ffmpeg bundled binary
+        # works on Vercel where ffmpeg is not on system PATH).
+        'ffmpeg_location': FFMPEG_PATH,
         # Reliability: prevent hangs on slow/blocked connections
         'socket_timeout': 30,
         'retries': 3,
