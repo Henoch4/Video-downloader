@@ -4,7 +4,8 @@ import sys
 import time
 import urllib.request
 
-sys.path.insert(0, r'C:\Users\Henoch\Documents\Programming Folder\video-downloader')
+# Removed hardcoded Windows path.
+# Run this from the repo root so `app` is importable directly.
 from app import video_codec
 
 url = 'http://127.0.0.1:5000/download'
