@@ -310,7 +310,7 @@ def _progress_hook(job_id):
     return hook
 
 
-def _base_ydl_opts(workdir, fmt, job_id=None):
+def _base_ydl_opts(workdir, fmt, job_id=None, cookiefile=None):
     """Common yt-dlp options with reliability settings for serverless."""
     opts = {
         'outtmpl': os.path.join(workdir, '%(title)s.%(ext)s'),
@@ -334,17 +334,28 @@ def _base_ydl_opts(workdir, fmt, job_id=None):
                           'AppleWebKit/537.36 (KHTML, like Gecko) '
                           'Chrome/120.0.0.0 Safari/537.36',
         },
+        # Resilient extractor args for YouTube bot detection
+        'extractor_args': {
+            'youtube': {
+                'player_client': ['android', 'web'],
+                'player_skip': ['configs', 'webpage'],
+            },
+        },
     }
+    if cookiefile and os.path.exists(cookiefile):
+        opts['cookiefile'] = cookiefile
     if job_id:
         opts['progress_hooks'] = [_progress_hook(job_id)]
     return opts
 
 
-def do_download(url, fmt, quality, pack, job_id, selected=None):
+def do_download(url, fmt, quality, pack, job_id, selected=None,
+                cookiefile=None):
     """Run the full pipeline; returns a Flask response or raises ValueError.
     
     Args:
         selected: list of entry indices to download (for playlists). None = first only.
+        cookiefile: path to a cookies.txt file for YouTube authentication.
     """
     warnings = []
     state, msg = policy_info(url)
@@ -362,12 +373,12 @@ def do_download(url, fmt, quality, pack, job_id, selected=None):
         return response
 
     if fmt == 'mp3':
-        ydl_opts = _base_ydl_opts(workdir, fmt, job_id)
+        ydl_opts = _base_ydl_opts(workdir, fmt, job_id, cookiefile)
         ydl_opts.update({
             'format': 'bestaudio[ext=m4a]/bestaudio/best',
         })
     else:
-        ydl_opts = _base_ydl_opts(workdir, fmt, job_id)
+        ydl_opts = _base_ydl_opts(workdir, fmt, job_id, cookiefile)
         ydl_opts.update({
             'format': video_format(None if quality == 'auto' else int(quality)),
             'merge_output_format': 'mp4',
@@ -575,15 +586,42 @@ def playlist_info():
 
 @app.route('/download', methods=['POST'])
 def download():
-    data = request.get_json()
-    url = data.get('url', '').strip()
-    fmt = (data.get('format') or 'mp4').strip().lower()
-    quality = str(data.get('quality') or 'auto').strip().lower()
-    pack = bool(data.get('pack'))
-    job_id = (data.get('job_id') or '').strip()
-    # For playlists: list of selected entry indices
-    selected = data.get('selected', None)
-
+    """Handle download requests.
+    
+    Accepts either JSON (application/json) or multipart/form-data.
+    For multipart, fields: url, format, quality, pack, job_id, selected,
+    plus optional 'cookies' file upload.
+    """
+    # Support both JSON and multipart/form-data
+    cookiefile = None
+    if request.content_type and 'multipart/form-data' in request.content_type:
+        url = request.form.get('url', '').strip()
+        fmt = (request.form.get('format') or 'mp4').strip().lower()
+        quality = str(request.form.get('quality') or 'auto').strip().lower()
+        pack = request.form.get('pack', 'false').strip().lower() == 'true'
+        job_id = (request.form.get('job_id') or '').strip()
+        selected_raw = request.form.get('selected', None)
+        selected = None
+        if selected_raw:
+            try:
+                selected = json.loads(selected_raw)
+            except (json.JSONDecodeError, TypeError):
+                selected = None
+        # Handle cookies file upload - save to temp dir first
+        cookie_file = request.files.get('cookies')
+        if cookie_file:
+            cookiefile = os.path.join(tempfile.gettempdir(), cookie_file.filename)
+            cookie_file.save(cookiefile)
+    else:
+        data = request.get_json()
+        url = data.get('url', '').strip()
+        fmt = (data.get('format') or 'mp4').strip().lower()
+        quality = str(data.get('quality') or 'auto').strip().lower()
+        pack = bool(data.get('pack'))
+        job_id = (data.get('job_id') or '').strip()
+        selected = data.get('selected', None)
+        cookiefile = None
+    
     if not url:
         return jsonify({'error': 'No URL provided'}), 400
     if fmt not in ('mp4', 'mp3'):
@@ -594,7 +632,8 @@ def download():
     print(f'[download-start] format={fmt} quality={quality} pack={pack} '
           f'selected={selected} url={url}', flush=True)
     try:
-        return do_download(url, fmt, quality, pack, job_id, selected)
+        return do_download(url, fmt, quality, pack, job_id, selected,
+                           cookiefile=cookiefile)
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     except yt_dlp.utils.DownloadError as e:

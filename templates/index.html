@@ -703,6 +703,10 @@
                 <input type="file" id="pageFile" accept=".devtools,.html,.htm,text/html">
                 <span class="file-hint">or upload a saved page export (signed streams)</span>
             </div>
+            <div class="file-row">
+                <input type="file" id="cookieFile" accept=".txt">
+                <span class="file-hint">or upload cookies.txt (for YouTube bot verification)</span>
+            </div>
             <div class="format-row">
                 <span class="fmt-label" id="formatLabel">Format</span>
                 <div class="segmented" id="formatGroup" role="group" aria-labelledby="formatLabel">
@@ -777,6 +781,7 @@
         const packRow = document.getElementById('packRow');
         const packChk = document.getElementById('packChk');
         const pageFile = document.getElementById('pageFile');
+        const cookieFile = document.getElementById('cookieFile');
 
         const ICON_DOWNLOAD = btnDisc.innerHTML;
         const ICON_MUSIC = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
@@ -1061,46 +1066,92 @@
                     if (isPlaylist) return; // Modal will handle download
                 }
 
-                const body = { url, format, quality, pack: packChk.checked, job_id: jobId };
-                if (playlistData) {
-                    body.selected = getSelectedIndices();
+                const cookie = cookieFile.files[0];
+
+                // Build request: use FormData if we have a cookies file,
+                # otherwise JSON for simplicity.
+                if (cookie) {
+                    const fd = new FormData();
+                    fd.append('url', url);
+                    fd.append('format', format);
+                    fd.append('quality', quality);
+                    fd.append('pack', packChk.checked ? 'true' : 'false');
+                    fd.append('job_id', jobId);
+                    if (playlistData) {
+                        fd.append('selected', JSON.stringify(getSelectedIndices()));
+                    }
+                    fd.append('cookies', cookie);
+                    const response = await fetch('/download', {
+                        method: 'POST',
+                        body: fd
+                    });
+                    const contentType = (response.headers.get('Content-Type') || '').toLowerCase();
+                    if (!response.ok || contentType.includes('json')) {
+                        let message = 'Request failed (' + response.status + ')';
+                        try {
+                            const data = await response.json();
+                            if (data && data.error) message = data.error;
+                        } catch (err) {}
+                        throw new Error(message);
+                    }
+                    const blob = await response.blob();
+                    const filename = filenameFromDisposition(response.headers.get('Content-Disposition'));
+                    const warn = response.headers.get('X-Warning');
+                    lastObjectUrl = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = lastObjectUrl;
+                    a.download = filename;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    againLink.href = lastObjectUrl;
+                    againLink.download = filename;
+                    again.classList.add('show');
+                    stopLoading();
+                    setStatus('success', 'Saved to your Downloads folder — ' + filename
+                        + (warn ? ' · ' + warn : ''));
+                } else {
+                    const body = { url, format, quality, pack: packChk.checked, job_id: jobId };
+                    if (playlistData) {
+                        body.selected = getSelectedIndices();
+                    }
+
+                    const response = await fetch('/download', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(body)
+                    });
+
+                    const contentType = (response.headers.get('Content-Type') || '').toLowerCase();
+
+                    if (!response.ok || contentType.includes('json')) {
+                        let message = 'Request failed (' + response.status + ')';
+                        try {
+                            const data = await response.json();
+                            if (data && data.error) message = data.error;
+                        } catch (err) {}
+                        throw new Error(message);
+                    }
+
+                    const blob = await response.blob();
+                    const filename = filenameFromDisposition(response.headers.get('Content-Disposition'));
+                    const warn = response.headers.get('X-Warning');
+
+                    lastObjectUrl = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = lastObjectUrl;
+                    a.download = filename;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+
+                    againLink.href = lastObjectUrl;
+                    againLink.download = filename;
+                    again.classList.add('show');
+                    stopLoading();
+                    setStatus('success', 'Saved to your Downloads folder — ' + filename
+                        + (warn ? ' · ' + warn : ''));
                 }
-
-                const response = await fetch('/download', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(body)
-                });
-
-                const contentType = (response.headers.get('Content-Type') || '').toLowerCase();
-
-                if (!response.ok || contentType.includes('json')) {
-                    let message = 'Request failed (' + response.status + ')';
-                    try {
-                        const data = await response.json();
-                        if (data && data.error) message = data.error;
-                    } catch (err) {}
-                    throw new Error(message);
-                }
-
-                const blob = await response.blob();
-                const filename = filenameFromDisposition(response.headers.get('Content-Disposition'));
-                const warn = response.headers.get('X-Warning');
-
-                lastObjectUrl = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = lastObjectUrl;
-                a.download = filename;
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-
-                againLink.href = lastObjectUrl;
-                againLink.download = filename;
-                again.classList.add('show');
-                stopLoading();
-                setStatus('success', 'Saved to your Downloads folder — ' + filename
-                    + (warn ? ' · ' + warn : ''));
             } catch (err) {
                 stopLoading();
                 const msg = (err && err.message) || 'Something went wrong.';
