@@ -1,1 +1,1 @@
-fix: resolve all video downloader bugs - ffmpeg check, yt-dlp retries, timeouts, temp cleanup, file size limits, error classification, no re-encode when unnecessary, playlist flat extraction, m3u8 regex, progress TTL
+chore: remove temporary commit message file
